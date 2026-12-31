@@ -6,8 +6,8 @@ Wants=network.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/python3 -I /opt/withernet/bin/withernet daemon
-ExecStopPost=/usr/bin/python3 -I /opt/withernet/bin/withernet cleanup
+ExecStart=@BINDIR@/withernet daemon
+ExecStopPost=@BINDIR@/withernet cleanup
 ExecReload=/bin/kill -HUP $MAINPID
 RuntimeDirectory=withernet
 RuntimeDirectoryMode=0755

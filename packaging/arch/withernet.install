@@ -1,0 +1,9 @@
+post_install() {
+    echo ">>> Start WiThernet with: systemctl enable --now withernet.service"
+}
+post_upgrade() {
+    systemctl try-restart withernet.service 2>/dev/null || true
+}
+pre_remove() {
+    systemctl disable --now withernet.service 2>/dev/null || true
+}

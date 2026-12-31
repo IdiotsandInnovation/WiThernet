@@ -1,0 +1,16 @@
+#!/usr/bin/python3
+"""Looks like a game: a realtime UDP session to a game server, plus a big asset
+download. Smart routing must keep it on Ethernet."""
+import socket
+import sys
+import time
+import urllib.request
+
+udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+udp.connect(("1.1.1.1", 27015))
+deadline = time.time() + float(sys.argv[1])
+with urllib.request.urlopen("http://1.1.1.1/gameblob?n=200000000", timeout=5) as r:
+    while time.time() < deadline:
+        udp.send(b"tick")
+        r.read(65536)
+        time.sleep(0.04)

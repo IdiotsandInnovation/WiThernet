@@ -1,8 +1,12 @@
 #!/usr/bin/python3 -I
+"""WiThernet settings window."""
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+LIBDIR = "@LIBDIR@"  # replaced at install time
+if not os.path.isdir(os.path.join(LIBDIR, "withernet")):
+    LIBDIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, LIBDIR)
 from withernet.gui import main  # noqa: E402
 
 sys.exit(main())

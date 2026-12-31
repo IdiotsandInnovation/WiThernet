@@ -42,10 +42,23 @@ def cmd_status(args) -> int:
     print(f"Ethernet:  {st.get('ethernet_interface') or '-'}")
     print(f"Via Wi-Fi: down {human_bytes(st['rx_bytes'])} ({human_bytes(st['rx_rate'])}/s), "
           f"up {human_bytes(st['tx_bytes'])} ({human_bytes(st['tx_rate'])}/s)")
+    games = st.get("games", [])
+    print("Gaming:    " + (", ".join(sorted({g["name"] for g in games})) + " (kept on Ethernet)"
+                           if games else "no game detected"))
+    for a in st.get("auto", []):
+        print(f"Smart:     {a['name']} (pid {a['pid']}) auto-routed, {a['reason']}")
+    if st.get("learned"):
+        print(f"Learned:   {', '.join(st['learned'][:8])}"
+              + (" …" if len(st["learned"]) > 8 else ""))
     routed = st.get("routed", [])
     print(f"Routed processes ({len(routed)}):")
     for p in routed:
         print(f"  {p['pid']:>7}  {p['name']:<16} {p['reason']}")
+    if args.connections:
+        print("Connections (busiest first):")
+        for c in st.get("connections", [])[:20]:
+            print(f"  {c['name'][:16]:<16} {c['proto']} {c['peer']}:{c['pport']:<6} "
+                  f"{human_bytes(c['rx_rate']):>10}/s  {c['path']:<8} {c['cls']}")
     return 0
 
 
@@ -142,6 +155,8 @@ def main(argv=None) -> int:
 
     p = sub.add_parser("status", help="show what is being routed")
     p.add_argument("--json", action="store_true")
+    p.add_argument("-c", "--connections", action="store_true",
+                   help="also list live connections and how they're classified")
     p.set_defaults(func=cmd_status)
 
     p = sub.add_parser("run", help="run a command with its traffic routed over Wi-Fi")

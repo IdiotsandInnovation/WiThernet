@@ -1,0 +1,20 @@
+#!/bin/sh
+set -e
+if [ "$1" = "configure" ]; then
+    U=/etc/systemd/system/withernet.service
+    if [ -f "$U" ] && grep -qE '/opt/withernet|/usr/local/bin/withernet' "$U"; then
+        systemctl stop withernet.service 2>/dev/null || true
+        rm -f "$U" /usr/local/bin/withernet /usr/local/bin/withernet-gui \
+              /usr/share/applications/withernet.desktop \
+              /usr/local/share/applications/io.github.withernet.WiThernet.desktop
+        rm -rf /opt/withernet /usr/local/lib/withernet
+        echo "withernet: removed previous source install"
+    fi
+    gtk-update-icon-cache -qtf /usr/share/icons/hicolor 2>/dev/null || true
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload || true
+        systemctl enable withernet.service >/dev/null 2>&1 || true
+        systemctl restart withernet.service || true
+    fi
+fi
+exit 0

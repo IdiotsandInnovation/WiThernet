@@ -16,12 +16,14 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import os
 
 from . import netutil
 from .netutil import CommandError, run
 
 TABLE = "withernet"
-CGROUP_NAME = "withernet"
+# Top-level cgroup (level 1 below the root). Overridable for the integration test.
+CGROUP_NAME = os.environ.get("WITHERNET_CGROUP", "withernet")
 
 BYPASS4 = ["127.0.0.0/8", "169.254.0.0/16", "224.0.0.0/4", "255.255.255.255/32"]
 BYPASS6 = ["::1/128", "fe80::/10", "ff00::/8"]
@@ -49,7 +51,7 @@ def collapse(nets):
     return list(ipaddress.collapse_addresses(nets)) if nets else []
 
 
-def build_ruleset(cfg: dict, wifi: str, dst4=(), dst6=()) -> str:
+def build_ruleset(cfg: dict, wifi: str, dst4=(), dst6=(), auto4=(), auto6=()) -> str:
     """Return a complete, atomic nft script that (re)creates our table."""
     mark = f"0x{cfg['fwmark']:x}"
     bypass4 = BYPASS4 + (LOCAL4 if cfg["keep_local_traffic_direct"] else [])
@@ -72,6 +74,8 @@ def build_ruleset(cfg: dict, wifi: str, dst4=(), dst6=()) -> str:
         + set_block("dst6", "ipv6_addr", dst6)
         + set_block("bypass4", "ipv4_addr", b4)
         + set_block("bypass6", "ipv6_addr", b6)
+        + set_block("auto4", "ipv4_addr", auto4)
+        + set_block("auto6", "ipv6_addr", auto6)
         + "\tchain output {\n"
         "\t\ttype route hook output priority mangle; policy accept;\n"
         # Don't touch traffic that already carries a mark (VPNs like Tailscale/WireGuard).
@@ -81,6 +85,9 @@ def build_ruleset(cfg: dict, wifi: str, dst4=(), dst6=()) -> str:
         "\t\tip6 daddr @dst6 goto to_wifi\n"
         "\t\tip daddr @bypass4 return\n"
         "\t\tip6 daddr @bypass6 return\n"
+        # Servers that smart routing learned are serving bulk downloads.
+        "\t\tip daddr @auto4 goto to_wifi\n"
+        "\t\tip6 daddr @auto6 goto to_wifi\n"
         f"\t\tsocket cgroupv2 level 1 {_q(CGROUP_NAME)} goto to_wifi\n"
         "\t}\n"
         "\tchain to_wifi {\n"
@@ -98,12 +105,13 @@ def build_ruleset(cfg: dict, wifi: str, dst4=(), dst6=()) -> str:
     )
 
 
-def build_set_update(dst4, dst6) -> str:
-    script = f"flush set inet {TABLE} dst4\nflush set inet {TABLE} dst6\n"
+def build_set_update(dst4, dst6, prefix: str = "dst") -> str:
+    """Atomically replace the contents of the <prefix>4 / <prefix>6 sets."""
+    script = f"flush set inet {TABLE} {prefix}4\nflush set inet {TABLE} {prefix}6\n"
     if dst4:
-        script += f"add element inet {TABLE} dst4 {{ {_elements(dst4)} }}\n"
+        script += f"add element inet {TABLE} {prefix}4 {{ {_elements(dst4)} }}\n"
     if dst6:
-        script += f"add element inet {TABLE} dst6 {{ {_elements(dst6)} }}\n"
+        script += f"add element inet {TABLE} {prefix}6 {{ {_elements(dst6)} }}\n"
     return script
 
 

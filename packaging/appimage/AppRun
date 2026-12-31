@@ -1,0 +1,24 @@
+#!/bin/sh
+# WiThernet AppImage entry point. Uses the host's Python + GTK 4/libadwaita.
+#   ./WiThernet.AppImage            open the settings window
+#   ./WiThernet.AppImage cli ...    run the command-line tool
+HERE="$(dirname "$(readlink -f "$0")")"
+export WITHERNET_SOURCE_DIR="$HERE/usr/share/withernet/src"
+PY=/usr/bin/python3
+if [ ! -x "$PY" ]; then
+    echo "WiThernet needs python3 (3.10+) installed on the system." >&2
+    exit 1
+fi
+if [ "${1:-}" = "cli" ]; then
+    shift
+    exec "$PY" -I "$WITHERNET_SOURCE_DIR/bin/withernet" "$@"
+fi
+if ! "$PY" -c 'import gi; gi.require_version("Gtk", "4.0"); gi.require_version("Adw", "1")' 2>/dev/null; then
+    MSG="WiThernet needs GTK 4 and libadwaita for Python.
+Debian/Ubuntu: sudo apt install python3-gi gir1.2-adw-1
+Fedora:        sudo dnf install python3-gobject libadwaita
+Arch:          sudo pacman -S python-gobject libadwaita"
+    command -v zenity >/dev/null && zenity --error --text="$MSG" 2>/dev/null || echo "$MSG" >&2
+    exit 1
+fi
+exec "$PY" -I "$WITHERNET_SOURCE_DIR/bin/withernet-gui" "$@"

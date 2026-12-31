@@ -56,6 +56,30 @@ DEFAULTS: dict = {
     # regardless of which program connects to them. Hostnames are re-resolved
     # every few minutes.
     "destinations": [],
+    # ---- Smart routing -------------------------------------------------
+    # Watch live connections; automatically move apps doing sustained bulk
+    # downloads onto Wi-Fi, and never touch games / voice chat.
+    "smart_enabled": True,
+    # A process downloading faster than this over Ethernet ...
+    "smart_threshold_kbps": 2048,
+    # ... for at least this long is moved to Wi-Fi.
+    "smart_min_seconds": 5,
+    # Auto-routed apps return to Ethernet after being idle this long.
+    "smart_cooldown_seconds": 180,
+    # Remember the servers bulk downloads come from, so new connections to them
+    # from any app go over Wi-Fi too.
+    "smart_learn_destinations": True,
+    # Reset in-flight bulk connections of routed apps so they reconnect over
+    # Wi-Fi straight away (skipped for browsers, whose downloads would fail).
+    "smart_reset_connections": True,
+    # Only auto-route while a game / latency-sensitive app is detected.
+    "smart_only_while_gaming": False,
+    # Programs smart routing must never move (streaming, remote desktop, voice).
+    "never_auto_route": [
+        "sshd", "ssh", "Discord", "discord", "moonlight", "Moonlight", "MoonlightWeb",
+        "sunshine", "parsecd", "rustdesk", "tailscaled", "NetworkManager",
+        "systemd-resolve", "zoom", "teams", "obs",
+    ],
     # If Wi-Fi drops: true = routed apps fall back to Ethernet,
     # false = routed apps lose connectivity (downloads pause) until Wi-Fi returns.
     "fallback_to_ethernet": True,
@@ -119,7 +143,9 @@ def validate(raw: dict) -> dict:
         raise ConfigError(f"unknown config keys: {', '.join(sorted(unknown))}")
     cfg.update(raw)
 
-    for key in ("enabled", "fallback_to_ethernet", "keep_local_traffic_direct", "fix_arp_flux"):
+    for key in ("enabled", "fallback_to_ethernet", "keep_local_traffic_direct", "fix_arp_flux",
+                "smart_enabled", "smart_learn_destinations", "smart_reset_connections",
+                "smart_only_while_gaming"):
         if not isinstance(cfg[key], bool):
             raise ConfigError(f"{key} must be true or false")
     for key in ("wifi_interface", "ethernet_interface"):
@@ -128,6 +154,8 @@ def validate(raw: dict) -> dict:
             raise ConfigError(f"{key} must be 'auto' or an interface name")
     cfg["processes"] = _str_list(cfg["processes"], "processes", _PROCNAME_RE)
     cfg["game_launchers"] = _str_list(cfg["game_launchers"], "game_launchers", _PROCNAME_RE)
+    cfg["never_auto_route"] = _str_list(cfg["never_auto_route"], "never_auto_route",
+                                        _PROCNAME_RE)
     cfg["destinations"] = _str_list(cfg["destinations"], "destinations")
     for d in cfg["destinations"]:
         classify_destination(d)
@@ -139,6 +167,9 @@ def validate(raw: dict) -> dict:
         ("fwmark", 1, 0xFFFFFFFF),
         ("route_table", 1, 0xFFFFFFFE),
         ("rule_priority", 1, 32765),
+        ("smart_threshold_kbps", 64, 10_000_000),
+        ("smart_min_seconds", 1, 3600),
+        ("smart_cooldown_seconds", 10, 86400),
     ):
         val = cfg[key]
         if not isinstance(val, int) or isinstance(val, bool) or not lo <= val <= hi:

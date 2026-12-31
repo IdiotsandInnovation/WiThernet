@@ -1,0 +1,15 @@
+Package: withernet
+Version: @VERSION@-1
+Architecture: all
+Maintainer: WiThernet Maintainers <withernet@users.noreply.github.com>
+Installed-Size: @SIZE@
+Depends: python3 (>= 3.10), nftables, iproute2, pkexec | policykit-1
+Recommends: python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1
+Section: net
+Priority: optional
+Homepage: https://github.com/IdiotsandInnovation/WiThernet
+Description: send big downloads over Wi-Fi so Ethernet stays free for gaming
+ WiThernet routes download-heavy apps (Steam, torrent clients, package
+ managers) through the Wi-Fi adapter while games keep the Ethernet link.
+ Smart routing detects sustained downloads automatically and recognizes
+ games and voice chat by their realtime traffic. Includes a GTK settings app.

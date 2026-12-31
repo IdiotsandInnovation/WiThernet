@@ -1,0 +1,17 @@
+#!/usr/bin/python3
+"""A 'download manager' WiThernet doesn't know about: big throttled downloads that
+retry when the connection drops (like Steam). Smart routing should detect it."""
+import sys
+import time
+import urllib.request
+
+deadline = time.time() + float(sys.argv[1])
+while time.time() < deadline:
+    try:
+        with urllib.request.urlopen("http://1.1.1.1/blob?n=200000000", timeout=5) as r:
+            while time.time() < deadline:
+                if not r.read(65536):
+                    break
+                time.sleep(0.04)  # ~1.5 MB/s
+    except OSError as exc:
+        print(f"fetcher: connection dropped ({exc.__class__.__name__}), retrying", flush=True)

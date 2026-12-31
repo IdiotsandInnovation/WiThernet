@@ -12,16 +12,28 @@ import socket
 import threading
 import time
 
-from . import __version__, config, netutil, procs, rules
+from . import __version__, config, netutil, procs, rules, smart
 from .ipc import peer_credentials
 
 log = logging.getLogger("withernet")
 
 TICK_SECONDS = 2.0
+FAST_SCAN_SECONDS = 0.5
 RESOLVE_SECONDS = 300.0
 # Only processes living in these cgroup subtrees are ever moved. This keeps
 # containers, VMs and other managers' processes untouched.
-MOVABLE_PREFIXES = ("/user.slice/", "/system.slice/")
+_MOVABLE_OVERRIDE = os.environ.get("WITHERNET_MOVABLE_CGROUPS")  # integration tests only
+MOVABLE_PREFIXES = tuple((_MOVABLE_OVERRIDE or "/user.slice/:/system.slice/").split(":"))
+# Containers and VMs keep their own cgroups (and limits); never pull processes out.
+CONTAINER_MARKERS = ("/docker-", "/docker/", "/libpod-", "/containerd", "/lxc", "/machine.slice/",
+                     "/kubepods", "/crio-", "/buildkit")
+
+
+def _netns(pid) -> int | None:
+    try:
+        return os.stat(f"/proc/{pid}/ns/net").st_ino
+    except OSError:
+        return None
 
 
 class Daemon:
@@ -35,6 +47,8 @@ class Daemon:
         self.cgroup = procs.CgroupManager(rules.CGROUP_NAME)
         self.sysctls = rules.SysctlGuard()
         self.exec_monitor: procs.ExecMonitor | None = None
+        self.smart = smart.SmartEngine()
+        self.auto_key = None
 
         # Routing state
         self.ruleset_key = None
@@ -53,7 +67,7 @@ class Daemon:
         self.last_resolve = 0.0
 
         # Process bookkeeping (all keyed by pid)
-        self.roots: dict[int, str] = {}       # pid -> "match" | "attach"
+        self.roots: dict[int, str] = {}       # pid -> "match" | "attach" | "auto"
         self.originals: dict[int, str] = {}   # pid -> cgroup it came from
         self.validated: set[int] = set()
         self.released: set[int] = set()       # pids we kicked out (don't re-add)
@@ -82,8 +96,9 @@ class Daemon:
             self.exec_monitor = procs.ExecMonitor()
             threading.Thread(target=self._watch_exec, daemon=True, name="exec").start()
         except OSError as exc:
-            log.warning("process connector unavailable (%s); falling back to polling", exc)
+            log.warning("process connector unavailable (%s); falling back to fast polling", exc)
             self.exec_monitor = None
+            threading.Thread(target=self._fast_scan, daemon=True, name="scan").start()
 
         log.info("WiThernet %s started", __version__)
         try:
@@ -154,10 +169,12 @@ class Daemon:
 
         ruleset_key = (wifi, cfg["fwmark"], cfg["keep_local_traffic_direct"], cg_ino)
         dst4, dst6 = self._destination_sets()
+        auto4, auto6 = rules.split_networks(self.smart.learned_networks())
         if created or ruleset_key != self.ruleset_key or not rules.table_present():
-            rules.nft_apply(rules.build_ruleset(cfg, wifi, dst4, dst6))
+            rules.nft_apply(rules.build_ruleset(cfg, wifi, dst4, dst6, auto4, auto6))
             self.ruleset_key = ruleset_key
             self.dest_key = (tuple(map(str, dst4)), tuple(map(str, dst6)))
+            self.auto_key = (tuple(map(str, auto4)), tuple(map(str, auto6)))
         else:
             dest_key = (tuple(map(str, dst4)), tuple(map(str, dst6)))
             if dest_key != self.dest_key:
@@ -181,8 +198,22 @@ class Daemon:
 
         self.active = True
         self.scan_processes()
+        self._smart_step(wifi, eth)
         self._update_counters()
         self.error = None
+
+    def _smart_step(self, wifi: str, eth: str | None) -> None:
+        def addrs(dev):
+            if not dev:
+                return set()
+            return {a.split("/")[0] for fam in (4, 6) for a in netutil.addresses(dev, fam)}
+        self.smart.step(self, self.cfg, addrs(wifi), addrs(eth),
+                        wifi_ok=self.route_state == "wifi")
+        auto4, auto6 = rules.split_networks(self.smart.learned_networks())
+        key = (tuple(map(str, auto4)), tuple(map(str, auto6)))
+        if key != self.auto_key:
+            rules.nft_apply(rules.build_set_update(auto4, auto6, prefix="auto"))
+            self.auto_key = key
 
     def teardown(self) -> None:
         cfg = self.cfg
@@ -193,7 +224,8 @@ class Daemon:
         self.sysctls.restore()
         self.cgroup.remove()
         self.active = False
-        self.ruleset_key = self.route_key = self.dest_key = None
+        self.smart = smart.SmartEngine()
+        self.ruleset_key = self.route_key = self.dest_key = self.auto_key = None
         self.rates = {"rx": 0.0, "tx": 0.0}
 
     # ------------------------------------------------------------ destinations
@@ -259,7 +291,7 @@ class Daemon:
         ok = False
         if pid in self.validated:
             ok = True
-        elif self.roots.get(pid) == "attach":
+        elif self.roots.get(pid) in ("attach", "auto"):
             ok = True
         elif procs.matches(self._names(pid), self.cfg["processes"]):
             ok = True
@@ -273,7 +305,12 @@ class Daemon:
         if pid == os.getpid() or procs.is_kernel_thread(pid):
             return False
         cg = procs.cgroup_of(pid)
-        return bool(cg) and cg.startswith(MOVABLE_PREFIXES)
+        if not cg or not cg.startswith(MOVABLE_PREFIXES):
+            return False
+        if not _MOVABLE_OVERRIDE and any(m in cg for m in CONTAINER_MARKERS):
+            return False
+        # Our firewall rules only exist in our own network namespace.
+        return _netns(pid) == _netns(os.getpid())
 
     def _move_in(self, pid: int, reason: str) -> None:
         orig = procs.cgroup_of(pid)
@@ -296,14 +333,48 @@ class Daemon:
             cur = procs.ppid(cur)
         return "/"
 
-    def _move_out(self, pid: int, why: str) -> None:
+    def _move_out(self, pid: int, why: str, remember: bool = True) -> None:
         dest = self._original_for(pid)
         if self.cgroup.move(pid, dest):
             log.info("returning %s (%s) to Ethernet [%s] -> %s", pid, procs.comm(pid), why, dest)
         self.roots.pop(pid, None)
         self.originals.pop(pid, None)
         self.validated.discard(pid)
-        self.released.add(pid)
+        if remember:
+            self.released.add(pid)
+
+    # ---- hooks used by the smart engine
+
+    def is_game(self, pid: int, memo: dict) -> bool:
+        return self._excluded(pid, memo)
+
+    def is_routed(self, pid: int) -> bool:
+        return procs.cgroup_of(pid) == self.cgroup.rel
+
+    @staticmethod
+    def pid_alive(pid: int) -> bool:
+        return os.path.exists(f"/proc/{pid}")
+
+    def may_auto_route(self, pid: int, name: str) -> bool:
+        if procs.matches(procs.names(pid) | {name}, self.cfg["never_auto_route"]):
+            return False
+        return self._movable(pid) and not self._excluded(pid, {})
+
+    def route_auto(self, pid: int) -> bool:
+        self.released.discard(pid)
+        self._move_in(pid, "auto")
+        return self.is_routed(pid)
+
+    def unroute_auto(self, pid: int, why: str) -> None:
+        """Return an auto-routed process and the children it spawned meanwhile."""
+        members = set(self.cgroup.members())
+        for member in sorted(members):
+            cur, hops = member, 0
+            while cur and cur > 1 and hops < 64:
+                if cur == pid:
+                    self._move_out(member, f"smart: {why}", remember=False)
+                    break
+                cur, hops = procs.ppid(cur), hops + 1
 
     def scan_processes(self) -> None:
         members = set(self.cgroup.members())
@@ -387,6 +458,16 @@ class Daemon:
         self.validated.clear()
         self.released.clear()
 
+    def _fast_scan(self) -> None:
+        """Without exec events, rescan /proc often so new launchers are caught quickly."""
+        while not self.stop_event.wait(FAST_SCAN_SECONDS):
+            with self.lock:
+                if self.active:
+                    try:
+                        self.scan_processes()
+                    except Exception:
+                        log.exception("process scan failed")
+
     def _watch_exec(self) -> None:
         mon = self.exec_monitor
         while not self.stop_event.is_set() and mon:
@@ -439,6 +520,7 @@ class Daemon:
                         "reason": self.roots.get(pid, "child"),
                     })
             return {
+                **self.smart.status(),
                 "version": __version__,
                 "state": state,
                 "enabled": self.cfg["enabled"],

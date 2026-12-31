@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from withernet import config, procs, rules  # noqa: E402
+from withernet import config, procs, rules, smart  # noqa: E402
 
 
 class ConfigTests(unittest.TestCase):
@@ -90,6 +90,66 @@ class ExecParseTests(unittest.TestCase):
                 return hdr + cn + ev
         mon.sock = FakeSock()
         self.assertEqual(mon.read_exec_pids(), [4321])
+
+
+SS_TCP = (
+    "0      0      192.168.2.108:48864     151.101.1.1:443   "
+    'users:(("steam",pid=345365,fd=40)) cubic bytes_sent:72103 bytes_acked:72104 '
+    "bytes_received:5000000 segs_out:4041\n"
+    "0      0      [::ffff:192.168.2.140]:5000  [2606:4700::1]:443   "
+    'users:(("qbittorrent",pid=77,fd=3)) bytes_acked:10 bytes_received:20\n'
+    "0      0      127.0.0.1:57343   127.0.0.1:40660   cubic bytes_received:969\n"
+)
+SS_UDP = (
+    "0 0 192.168.2.108%enp10s0:40000 155.133.1.1:27015 "
+    'users:(("cs2",pid=999,fd=9))\n'
+    "0 0 192.168.2.108:41000 8.8.8.8:53 users:((\"resolved\",pid=5,fd=1))\n"
+)
+
+
+class SmartTests(unittest.TestCase):
+    def test_parse_tcp(self):
+        flows = smart.parse_ss(SS_TCP, "tcp")
+        self.assertEqual(len(flows), 3)
+        f = flows[0]
+        self.assertEqual((f.name, f.pid, f.peer, f.pport, f.rx, f.tx),
+                         ("steam", 345365, "151.101.1.1", 443, 5000000, 72104))
+        self.assertEqual(flows[1].local, "192.168.2.140")  # v4-mapped unwrapped
+        self.assertEqual(flows[1].peer, "2606:4700::1")
+        self.assertIsNone(flows[2].pid)
+
+    def test_parse_udp_strips_ifname(self):
+        flows = smart.parse_ss(SS_UDP, "udp")
+        self.assertEqual(flows[0].local, "192.168.2.108")
+        self.assertEqual(smart.classify(flows[0]), "realtime")
+        self.assertEqual(smart.classify(flows[1]), "interactive")  # DNS isn't a game
+
+    def test_rates_paths_and_per_process(self):
+        mon = smart.FlowMonitor()
+        outputs = iter([SS_TCP, "", SS_TCP.replace("bytes_received:5000000",
+                                                   "bytes_received:9000000"), SS_UDP])
+        mon._ss = lambda args: next(outputs)
+        wifi, eth = {"192.168.2.140"}, {"192.168.2.108"}
+        mon.sample(wifi, eth)
+        mon.prev_time -= 2.0  # pretend two seconds passed
+        flows = mon.sample(wifi, eth)
+        steam = next(f for f in flows if f.name == "steam")
+        self.assertAlmostEqual(steam.rx_rate, 2_000_000, delta=50_000)
+        self.assertEqual((steam.path, steam.cls), ("ethernet", "bulk"))
+        self.assertEqual(next(f for f in flows if f.name == "qbittorrent").path, "wifi")
+        info = smart.per_process(flows)
+        self.assertGreater(info[345365].eth_rx_rate, 1_900_000)
+        self.assertTrue(info[999].realtime)
+
+    def test_is_public(self):
+        self.assertTrue(smart.is_public("1.1.1.1"))
+        for addr in ("192.168.1.1", "100.100.1.1", "127.0.0.1", "fe80::1", "nonsense"):
+            self.assertFalse(smart.is_public(addr), addr)
+
+    def test_smart_config_validation(self):
+        with self.assertRaises(config.ConfigError):
+            config.validate({"smart_threshold_kbps": 1})
+        self.assertTrue(config.validate({})["smart_enabled"])
 
 
 if __name__ == "__main__":

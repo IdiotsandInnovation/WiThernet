@@ -2,56 +2,69 @@
 
 **Send big downloads over Wi-Fi so your Ethernet stays free for gaming.**
 
-When Steam pulls a 100 GB update or a torrent saturates your connection, your game's
-ping suffers. If your PC has both Ethernet and Wi-Fi, WiThernet routes the traffic of
-chosen apps (Steam, qBittorrent, Transmission, …) through Wi-Fi, so everything else,
-including your games, keeps the Ethernet link to itself.
+When Steam pulls a 100 GB update or a torrent fills your connection, your game's ping
+suffers. If your PC has both Ethernet and Wi-Fi, WiThernet splits the traffic: downloads
+go over Wi-Fi, and games keep Ethernet to themselves.
 
-Games launched *from* Steam/Heroic/Lutris still use Ethernet. WiThernet recognizes
-game launchers (`reaper`, `pressure-vessel`, Proton/Wine, gamescope, …) and moves them
-and everything they start back to the normal route as they launch.
+* **Smart routing.** It watches every live connection. When an app downloads heavily over
+  Ethernet for a while, it moves that app to Wi-Fi, even if you never configured it. Games
+  and voice chat are recognized by their realtime UDP traffic and never moved.
+* **App rules.** Steam, qBittorrent, Transmission and others are routed from the start.
+  Games that Steam/Heroic/Lutris launch stay on Ethernet: WiThernet recognizes the game
+  launchers (`reaper`, pressure-vessel, Proton/Wine, gamescope, …) and keeps everything
+  they start on the normal route.
+* **Learned download servers.** Once a server is known to serve bulk downloads, new
+  connections to it from any app use Wi-Fi.
+* **Live view.** Every connection, classified as bulk, realtime or interactive, with the
+  interface it uses.
 
 ## Install
 
-Requirements: Linux with cgroup v2 (any current distro), `nftables`, `iproute2`, Python 3.10+,
-and, for the GUI, PyGObject with GTK 4 and libadwaita ≥ 1.5:
+Pick the package for your distro from `dist/` (or build them, see below):
 
-```sh
-sudo apt install nftables python3-gi gir1.2-adw-1      # Debian / Ubuntu
-sudo dnf install nftables python3-gobject libadwaita   # Fedora
-sudo pacman -S nftables python-gobject libadwaita      # Arch
-```
+| Distro | Command |
+|---|---|
+| Debian / Ubuntu / Mint / Pop!_OS | `sudo apt install ./withernet_0.2.0-1_all.deb` |
+| Fedora / RHEL / openSUSE | `sudo dnf install ./withernet-0.2.0-1.noarch.rpm` |
+| Arch / Manjaro / EndeavourOS | `sudo pacman -U withernet-0.2.0-1-any.pkg.tar.zst`, then `sudo systemctl enable --now withernet` |
+| Anything else | `chmod +x WiThernet-0.2.0-x86_64.AppImage && ./WiThernet-0.2.0-x86_64.AppImage`. Click **Install Service** in the window. |
+| From source | `sudo ./install.sh` (installs under `/usr/local`) |
 
-Then:
+The .deb and .rpm start the background service right away. Open **WiThernet** from your
+app menu.
 
-```sh
-sudo ./install.sh
-```
+Requirements: Linux with cgroup v2 (every current distro), `nftables`, `iproute2`,
+Python ≥ 3.10, polkit. The settings window needs GTK 4 + libadwaita ≥ 1.5 for Python
+(`python3-gi gir1.2-adw-1` / `python3-gobject libadwaita` / `python-gobject libadwaita`).
+The packages pull these in. The AppImage uses the system's Python and GTK.
 
-This installs to `/opt/withernet` and starts `withernet.service`. It also gives your
-user permission to change settings without a password prompt.
-Open **WiThernet** from your app menu.
+To uninstall, use your package manager, or `sudo ./uninstall.sh [--purge]` for
+source/AppImage installs.
 
-To remove it, run `sudo ./uninstall.sh` (add `--purge` to also delete `/etc/withernet`).
+> **Upgrading from 0.1** (installed to `/opt/withernet`): run `sudo ./install.sh`, or
+> install the .deb/.rpm; both remove the old copy automatically. This also fixes the missing taskbar icon: the app
+> now ships its own icon and a desktop file that matches its window ID.
 
-## The GUI
+## The settings window
 
-* **Status**: whether downloads are on Wi-Fi, live download/upload speed through Wi-Fi,
-  and which processes are routed right now.
-* **On/off switch**: applies immediately.
-* **Network interfaces**: auto-detected; override them if you have several adapters.
-* **Apps that download over Wi-Fi**: pick from running programs or type a name.
-* **Always keep on Ethernet**: game launchers whose process trees are never routed.
-* **Destinations**: IPs, CIDRs or hostnames that always go via Wi-Fi, for any app.
-* **Behavior**: Ethernet fallback when Wi-Fi drops, LAN bypass, same-subnet fix.
+* **Status**: whether downloads are on Wi-Fi, live Wi-Fi throughput, detected games, and
+  the processes routed right now (and why: configured, detected download, child of a routed app).
+* **Live connections**: the busiest connections with their path and classification.
+* **Smart routing**: speed threshold, how long a download must last, idle time before an
+  app returns to Ethernet, and whether to move active downloads, learn servers, or route
+  only while gaming.
+* **Lists**: apps routed by name, launchers kept on Ethernet, destinations always on
+  Wi-Fi, and apps smart routing must never touch.
+* **Interfaces & behavior**: adapters, Ethernet fallback when Wi-Fi drops, LAN bypass,
+  same-subnet fix.
 
 ## Command line
 
 ```sh
-withernet status                   # what's routed and how fast
+withernet status -c                # state, detected games, auto-routed apps, live connections
 withernet run -- wget https://…    # run one command over Wi-Fi
-withernet add-app lutris           # route another app by name
-withernet add-launcher mygame      # keep something on Ethernet
+withernet add-app lutris           # always route an app by name
+withernet add-launcher mygame      # keep something (and its children) on Ethernet
 withernet add-destination 203.0.113.0/24
 withernet disable / enable
 sudo withernet cleanup             # remove every rule (e.g. after a crash)
@@ -59,41 +72,79 @@ sudo withernet cleanup             # remove every rule (e.g. after a crash)
 
 ## How it works
 
-1. A root daemon places matching processes in a dedicated cgroup (`/sys/fs/cgroup/withernet`).
-   It finds them instantly through kernel exec events, with a `/proc` scan every 2 s as a
-   fallback. Child processes inherit the cgroup automatically.
-2. An nftables rule (`socket cgroupv2`) marks packets from that cgroup. The mark makes the
-   kernel re-route them through a private routing table whose default route is your Wi-Fi
-   gateway. They're masqueraded to the Wi-Fi address.
-3. Exec events let the daemon move game launchers out of the cgroup within microseconds.
-   That way the game's sockets are created on the Ethernet route.
-4. If Wi-Fi and Ethernet are on the same router/subnet (very common), Linux by default
-   answers ARP for the Wi-Fi IP on the Ethernet port. Downloads would then quietly come
-   back over Ethernet. WiThernet sets `arp_ignore=1`/`arp_announce=2` to prevent this
-   and relaxes `rp_filter` on Wi-Fi to loose mode. All sysctls are restored when it stops.
-5. If Wi-Fi has IPv4 but no IPv6 route, IPv6 for routed apps is refused rather than leaked
-   onto Ethernet, so apps fall back to IPv4.
+1. **Process routing.** A root daemon puts selected processes into a dedicated cgroup
+   (`/sys/fs/cgroup/withernet`). It catches new processes the moment they start through
+   kernel exec events, and re-scans `/proc` as a backup. Children inherit the cgroup.
+   Processes in containers or other network namespaces are never touched.
+2. **Policy routing.** An nftables rule (`socket cgroupv2`) marks packets from that
+   cgroup, and from configured or learned destinations. Marked packets use a private
+   routing table whose default route is the Wi-Fi gateway, and are masqueraded to the
+   Wi-Fi address.
+3. **Smart engine.** Every 2 s it reads per-socket byte counters from the kernel
+   (`ss -ti`) and classifies each connection:
+   * *bulk*: TCP receiving ≥ 256 KB/s. If an app's Ethernet download rate stays above
+     the threshold (default 2 MB/s for 5 s), the app is routed to Wi-Fi. It returns after
+     3 minutes idle.
+   * *realtime*: connected UDP to a public host on a non-web port (game servers, voice).
+     That app counts as a game: it's never auto-routed, and the servers it talks to are
+     never learned.
+   * *interactive*: everything else; left alone.
 
-Traffic that already carries a firewall mark (Tailscale, WireGuard) is left alone. So is,
-by default, LAN, CGNAT, container and loopback traffic. The default mark `0x5754` and
-routing table `5754` don't clash with Tailscale's.
+   A TCP connection can't switch interfaces mid-flight. So for routed apps, ongoing bulk
+   connections are reset (`ss -K`) and the app reconnects over Wi-Fi. Steam, torrent
+   clients and package managers resume where they left off. Browsers are never reset,
+   because their downloads would fail; their *next* downloads use Wi-Fi.
+4. **Same-subnet fix.** If Wi-Fi and Ethernet share a router (very common), Linux answers
+   ARP for the Wi-Fi IP on the Ethernet port, and downloads would quietly come back over
+   Ethernet. WiThernet sets `arp_ignore=1`/`arp_announce=2` and loosens `rp_filter` on
+   Wi-Fi. All sysctls are restored when it stops.
+5. **No leaks.** If Wi-Fi has IPv4 but no IPv6, IPv6 for routed apps is refused rather
+   than sent over Ethernet. Apps then fall back to IPv4.
 
-Configuration is in `/etc/withernet/config.json`. The GUI and CLI edit it through the
+Already-marked traffic (Tailscale, WireGuard) and, by default, LAN/CGNAT/container
+traffic are left alone. The firewall mark `0x5754` and routing table `5754` don't clash
+with Tailscale's.
+
+The configuration is in `/etc/withernet/config.json`. The GUI and CLI edit it through the
 daemon, which validates every change.
 
 ### Limitations
 
-* Matching is by program name. Steam itself downloads games; its browser helper is
-  routed too, which is harmless.
-* An app that's already running keeps its existing connections on Ethernet. Only new
-  connections move, so restart a download to move it fully.
-* Hostname destinations are re-resolved every 5 minutes. CDNs that rotate IPs quickly are
-  better handled by routing the app.
+* Smart routing measures what the kernel reports per socket, so encrypted QUIC (UDP/443)
+  downloads aren't counted as bulk. Most game stores and torrent clients use TCP.
+* Games that use unconnected UDP sockets aren't seen as "realtime". They're still
+  protected when launched through a known launcher, or you can add them to
+  *Always Keep on Ethernet*.
+* Learned servers and app routing affect new connections. Only resettable apps move
+  their in-flight downloads.
 
-## Development
+## Building packages
 
 ```sh
-/usr/bin/python3 -m unittest discover -s tests   # unit tests (no root needed)
-./bin/withernet-gui                                # GUI runs from the checkout
-sudo ./bin/withernet daemon                        # daemon in the foreground
+packaging/build.sh            # everything -> dist/
+packaging/build.sh deb        # or: tarball | deb | rpm | arch | appimage
 ```
+
+The .deb uses `dpkg-deb` (or Docker). The rpm and Arch packages are built in `fedora:43`
+and `archlinux` containers. The AppImage downloads a pinned `appimagetool` (1.9.1).
+`dist/SHA256SUMS` lists the checksums.
+
+## Tests
+
+```sh
+/usr/bin/python3 -m unittest discover -s tests        # unit tests, no root needed
+tests/integration/run.sh                               # full network test (Docker, privileged)
+tests/integration/run.sh --deb dist/withernet_*.deb    # same test against the built .deb
+```
+
+The integration test builds a fake "Ethernet" and "Wi-Fi" uplink to a fake internet
+server inside a throwaway container. It checks which interface each kind of traffic
+actually uses: configured apps, `withernet run`, games launched by a store, a game
+downloading assets, smart detection of an unknown downloader with connection reset and
+resume, learned servers, and a clean teardown.
+
+## License
+
+WiThernet is licensed under the [Creative Commons Attribution-ShareAlike 4.0
+International License](https://creativecommons.org/licenses/by-sa/4.0/) (CC BY-SA 4.0).
+See [LICENSE](LICENSE).

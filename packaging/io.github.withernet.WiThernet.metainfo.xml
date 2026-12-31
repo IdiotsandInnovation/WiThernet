@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.withernet.WiThernet</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>CC-BY-SA-4.0</project_license>
+  <name>WiThernet</name>
+  <summary>Send big downloads over Wi-Fi so Ethernet stays free for gaming</summary>
+  <description>
+    <p>WiThernet routes download-heavy apps (Steam, torrent clients, package managers)
+    through your Wi-Fi adapter while games keep the Ethernet link to themselves.
+    Smart routing detects sustained downloads automatically, recognizes games and
+    voice chat by their realtime traffic, and keeps those on Ethernet.</p>
+  </description>
+  <launchable type="desktop-id">io.github.withernet.WiThernet.desktop</launchable>
+  <url type="homepage">https://github.com/IdiotsandInnovation/WiThernet</url>
+  <categories><category>Network</category></categories>
+  <releases>
+    <release version="0.2.0" date="2026-12-31"><description><p>Smart routing, live connections view, packages.</p></description></release>
+    <release version="0.1.0" date="2026-12-31"/>
+  </releases>
+  <content_rating type="oars-1.1"/>
+</component>
