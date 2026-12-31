@@ -1,0 +1,96 @@
+import struct
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from withernet import config, procs, rules  # noqa: E402
+
+
+class ConfigTests(unittest.TestCase):
+    def test_defaults_validate(self):
+        cfg = config.validate({})
+        self.assertTrue(cfg["enabled"])
+        self.assertIn("steam", cfg["processes"])
+        self.assertIn("reaper", cfg["game_launchers"])
+
+    def test_rejects_bad_values(self):
+        for bad in ({"enabled": "yes"}, {"wifi_interface": "bad name!"},
+                    {"destinations": ["not a host!"]}, {"route_table": 254},
+                    {"nope": 1}, {"processes": ["a/b"]},
+                    {"wifi_interface": "eth0", "ethernet_interface": "eth0"}):
+            with self.assertRaises(config.ConfigError, msg=bad):
+                config.validate(bad)
+
+    def test_dedupes_and_strips(self):
+        cfg = config.validate({"processes": [" steam", "steam", ""]})
+        self.assertEqual(cfg["processes"], ["steam"])
+
+    def test_destinations(self):
+        self.assertEqual(str(config.classify_destination("10.1.2.3/8")), "10.0.0.0/8")
+        self.assertEqual(config.classify_destination("Example.COM."), "example.com")
+
+    def test_save_load_roundtrip(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            path = f"{d}/c.json"
+            config.save({"processes": ["x"]}, path)
+            self.assertEqual(config.load(path)["processes"], ["x"])
+
+
+class RulesetTests(unittest.TestCase):
+    def test_ruleset_contents(self):
+        cfg = config.validate({})
+        v4, v6 = rules.split_networks(["1.2.3.4", "1.2.3.5", "2001:db8::/32"])
+        text = rules.build_ruleset(cfg, "wlp9s0", v4, v6)
+        self.assertTrue(text.startswith("table inet withernet {}\ndelete table inet withernet\n"))
+        self.assertIn('socket cgroupv2 level 1 "withernet" goto to_wifi', text)
+        self.assertIn('meta mark 0x5754 oifname "wlp9s0" masquerade', text)
+        self.assertIn("1.2.3.4/31", text)  # collapsed
+        self.assertIn("192.168.0.0/16", text)
+        # Destinations are matched before the LAN bypass so explicit entries win.
+        self.assertLess(text.index("@dst4"), text.index("@bypass4"))
+
+    def test_local_bypass_optional(self):
+        cfg = config.validate({"keep_local_traffic_direct": False})
+        text = rules.build_ruleset(cfg, "wlan0")
+        self.assertNotIn("192.168.0.0/16", text)
+        self.assertIn("127.0.0.0/8", text)
+
+    def test_set_update(self):
+        script = rules.build_set_update([], [])
+        self.assertNotIn("add element", script)
+        self.assertIn("flush set inet withernet dst4", script)
+
+
+class MatchTests(unittest.TestCase):
+    def test_matches_truncated_comm(self):
+        self.assertTrue(procs.matches({"transmission-da"}, ["transmission-daemon"]))
+        self.assertTrue(procs.matches({"steam"}, ["steam"]))
+        self.assertFalse(procs.matches({"steamwebhelper"}, ["steam"]))
+
+    def test_self_introspection(self):
+        import os
+        pid = os.getpid()
+        self.assertTrue(procs.names(pid))
+        self.assertEqual(procs.ppid(pid), os.getppid())
+        self.assertTrue(procs.cgroup_of(pid).startswith("/"))
+
+
+class ExecParseTests(unittest.TestCase):
+    def test_parse_exec_event(self):
+        ev = struct.pack("=IIQ", procs.PROC_EVENT_EXEC, 0, 0) + struct.pack("=ii", 4321, 4321)
+        cn = procs._CNMSG.pack(1, 1, 0, 0, len(ev), 0)
+        hdr = procs._NLMSGHDR.pack(16 + len(cn) + len(ev), 3, 0, 0, 0)
+        mon = procs.ExecMonitor.__new__(procs.ExecMonitor)
+
+        class FakeSock:
+            def recv(self, _n):
+                return hdr + cn + ev
+        mon.sock = FakeSock()
+        self.assertEqual(mon.read_exec_pids(), [4321])
+
+
+if __name__ == "__main__":
+    unittest.main()

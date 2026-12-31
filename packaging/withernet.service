@@ -1,0 +1,18 @@
+[Unit]
+Description=WiThernet - route big downloads over Wi-Fi, keep Ethernet for gaming
+Documentation=https://github.com/IdiotsandInnovation/WiThernet
+After=network.target NetworkManager.service
+Wants=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I /opt/withernet/bin/withernet daemon
+ExecStopPost=/usr/bin/python3 -I /opt/withernet/bin/withernet cleanup
+ExecReload=/bin/kill -HUP $MAINPID
+RuntimeDirectory=withernet
+RuntimeDirectoryMode=0755
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

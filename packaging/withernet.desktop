@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=WiThernet
+GenericName=Download Router
+Comment=Send big downloads over Wi-Fi so Ethernet stays free for gaming
+Exec=withernet-gui
+Icon=network-wireless
+Terminal=false
+Categories=Network;Settings;GTK;
+Keywords=wifi;ethernet;download;steam;gaming;route;
+StartupNotify=true
