@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build distributable packages into dist/.
+# Build distributable packages into packages/ (override with OUT_DIR=...).
 #
 #   packaging/build.sh [tarball|deb|rpm|arch|appimage|all]   (default: all)
 #
@@ -10,7 +10,7 @@ set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 VERSION="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' withernet/__init__.py)"
-DIST="$ROOT/dist"
+DIST="${OUT_DIR:-$ROOT/packages}"
 BUILD="$ROOT/build"
 APP=io.github.withernet.WiThernet
 APPIMAGETOOL_VERSION=1.9.1
@@ -43,8 +43,8 @@ deb() {
     if command -v dpkg-deb >/dev/null; then
         dpkg-deb --root-owner-group -Zxz --build "$D" "$OUT" >/dev/null
     else
-        docker run --rm -v "$ROOT:/w" -w /w debian:trixie-slim \
-            dpkg-deb --root-owner-group -Zxz --build "build/deb" "dist/$(basename "$OUT")" >/dev/null
+        docker run --rm -v "$ROOT:/w" -v "$DIST:/out" -w /w debian:trixie-slim \
+            dpkg-deb --root-owner-group -Zxz --build "build/deb" "/out/$(basename "$OUT")" >/dev/null
     fi
 }
 
@@ -54,7 +54,7 @@ rpm() {
     docker run --rm -v "$ROOT:/w:ro" -v "$DIST:/out" fedora:43 sh -euc "
         dnf -y -q install rpm-build systemd-rpm-macros >/dev/null
         mkdir -p ~/rpmbuild/SOURCES
-        cp /w/dist/withernet-$VERSION.tar.gz ~/rpmbuild/SOURCES/
+        cp /out/withernet-$VERSION.tar.gz ~/rpmbuild/SOURCES/
         rpmbuild -bb --quiet --define 'ver $VERSION' /w/packaging/rpm/withernet.spec
         cp ~/rpmbuild/RPMS/noarch/*.rpm /out/
         chown $(id -u):$(id -g) /out/*.rpm"
@@ -67,7 +67,7 @@ arch() {
         pacman -Sy --noconfirm --needed base-devel >/dev/null 2>&1
         useradd -m builder
         mkdir /pkg && cp /w/packaging/arch/PKGBUILD /w/packaging/arch/withernet.install \
-            /w/dist/withernet-$VERSION.tar.gz /pkg/
+            /out/withernet-$VERSION.tar.gz /pkg/
         sed -i 's/^pkgver=.*/pkgver=$VERSION/' /pkg/PKGBUILD
         chown -R builder /pkg
         cd /pkg && su builder -c 'PKGEXT=.pkg.tar.zst makepkg --nodeps --noconfirm' >/dev/null

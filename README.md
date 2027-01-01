@@ -20,7 +20,7 @@ go over Wi-Fi, and games keep Ethernet to themselves.
 
 ## Install
 
-Pick the package for your distro from `dist/` (or build them, see below):
+Pick the package for your distro from `packages/` (or build them, see below):
 
 | Distro | Command |
 |---|---|
@@ -121,20 +121,20 @@ daemon, which validates every change.
 ## Building packages
 
 ```sh
-packaging/build.sh            # everything -> dist/
+packaging/build.sh            # everything -> packages/
 packaging/build.sh deb        # or: tarball | deb | rpm | arch | appimage
 ```
 
 The .deb uses `dpkg-deb` (or Docker). The rpm and Arch packages are built in `fedora:43`
 and `archlinux` containers. The AppImage downloads a pinned `appimagetool` (1.9.1).
-`dist/SHA256SUMS` lists the checksums.
+`packages/SHA256SUMS` lists the checksums.
 
 ## Tests
 
 ```sh
 /usr/bin/python3 -m unittest discover -s tests        # unit tests, no root needed
 tests/integration/run.sh                               # full network test (Docker, privileged)
-tests/integration/run.sh --deb dist/withernet_*.deb    # same test against the built .deb
+tests/integration/run.sh --deb packages/withernet_*.deb    # same test against the built .deb
 ```
 
 The integration test builds a fake "Ethernet" and "Wi-Fi" uplink to a fake internet
