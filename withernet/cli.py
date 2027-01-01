@@ -8,15 +8,7 @@ import os
 import shutil
 import sys
 
-from . import __version__, config, ipc
-
-
-def human_bytes(n: float) -> str:
-    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
-        if abs(n) < 1024 or unit == "TiB":
-            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
-        n /= 1024
-    return f"{n:.1f} TiB"
+from . import __version__, config, ipc, units
 
 
 STATE_TEXT = {
@@ -37,11 +29,24 @@ def cmd_status(args) -> int:
     print(f"State:     {STATE_TEXT.get(st['state'], st['state'])}")
     if st.get("error"):
         print(f"Error:     {st['error']}")
-    print(f"Wi-Fi:     {st.get('wifi_interface') or '-'}  gateway {st.get('wifi_gateway') or '-'}"
+    u = args.unit or units.load_unit()
+    rate = lambda v: units.format_rate(v, u)  # noqa: E731
+    ifs = st.get("interfaces") or {}
+
+    def link(key: str) -> str:
+        s = ifs.get(key) or {}
+        if not s:
+            return ""
+        return f"  down {rate(s.get('rx_rate', 0)):>10}  up {rate(s.get('tx_rate', 0)):>10}"
+
+    ps = st.get("wifi_power_save")
+    print(f"Wi-Fi:     {st.get('wifi_interface') or '-':<10}{link('wifi')}"
+          + ("" if ps is None else "   power saving " + ("ON (slower)" if ps else "off")))
+    print(f"           gateway {st.get('wifi_gateway') or '-'}"
           + (f" / {st['wifi_gateway6']}" if st.get("wifi_gateway6") else ""))
-    print(f"Ethernet:  {st.get('ethernet_interface') or '-'}")
-    print(f"Via Wi-Fi: down {human_bytes(st['rx_bytes'])} ({human_bytes(st['rx_rate'])}/s), "
-          f"up {human_bytes(st['tx_bytes'])} ({human_bytes(st['tx_rate'])}/s)")
+    print(f"Ethernet:  {st.get('ethernet_interface') or '-':<10}{link('ethernet')}")
+    print(f"Routed:    down {units.format_size(st['rx_bytes'], u)} ({rate(st['rx_rate'])}), "
+          f"up {units.format_size(st['tx_bytes'], u)} ({rate(st['tx_rate'])}) via Wi-Fi")
     games = st.get("games", [])
     print("Gaming:    " + (", ".join(sorted({g["name"] for g in games})) + " (kept on Ethernet)"
                            if games else "no game detected"))
@@ -58,7 +63,7 @@ def cmd_status(args) -> int:
         print("Connections (busiest first):")
         for c in st.get("connections", [])[:20]:
             print(f"  {c['name'][:16]:<16} {c['proto']} {c['peer']}:{c['pport']:<6} "
-                  f"{human_bytes(c['rx_rate']):>10}/s  {c['path']:<8} {c['cls']}")
+                  f"{rate(c['rx_rate']):>11}  {c['path']:<8} {c['cls']}")
     return 0
 
 
@@ -99,6 +104,13 @@ def _list_cmd(key: str, add: bool):
         print(f"{key}: {', '.join(ipc.request('get_config')[key]) or '(none)'}")
         return rc
     return handler
+
+
+def cmd_unit(args) -> int:
+    if args.unit:
+        units.save_unit(args.unit)
+    print(units.load_unit())
+    return 0
 
 
 def cmd_config(args) -> int:
@@ -157,6 +169,8 @@ def main(argv=None) -> int:
     p.add_argument("--json", action="store_true")
     p.add_argument("-c", "--connections", action="store_true",
                    help="also list live connections and how they're classified")
+    p.add_argument("-u", "--unit", choices=units.UNITS,
+                   help="speed unit for this call (default: your saved choice)")
     p.set_defaults(func=cmd_status)
 
     p = sub.add_parser("run", help="run a command with its traffic routed over Wi-Fi")
@@ -177,6 +191,10 @@ def main(argv=None) -> int:
             p.set_defaults(func=_list_cmd(key, add))
 
     sub.add_parser("config", help="print the active configuration").set_defaults(func=cmd_config)
+
+    p = sub.add_parser("unit", help="show or set your preferred speed unit (Mbps, MB/s, MiB/s)")
+    p.add_argument("unit", nargs="?", choices=units.UNITS)
+    p.set_defaults(func=cmd_unit)
 
     p = sub.add_parser("import-config", help="(root) install a config file; used by the GUI")
     p.add_argument("file")

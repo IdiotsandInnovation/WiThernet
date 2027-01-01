@@ -15,6 +15,7 @@
   <url type="homepage">https://github.com/IdiotsandInnovation/WiThernet</url>
   <categories><category>Network</category></categories>
   <releases>
+    <release version="0.3.0" date="2026-12-31"><description><p>Full-speed Wi-Fi (power saving off while active), live Wi-Fi and Ethernet speeds, choice of Mbps, MB/s or MiB/s.</p></description></release>
     <release version="0.2.0" date="2026-12-31"><description><p>Smart routing, live connections view, packages.</p></description></release>
     <release version="0.1.0" date="2026-12-31"/>
   </releases>

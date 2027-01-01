@@ -49,6 +49,11 @@ class Daemon:
         self.exec_monitor: procs.ExecMonitor | None = None
         self.smart = smart.SmartEngine()
         self.auto_key = None
+        self.meter = netutil.InterfaceMeter()
+        self.iface_stats = {"wifi": {}, "ethernet": {}}
+        self.power_save_restore: str | None = None  # adapter we switched power saving off on
+        self.power_save_state: bool | None = None
+        self.last_power_check = 0.0
 
         # Routing state
         self.ruleset_key = None
@@ -195,6 +200,7 @@ class Daemon:
 
         if netutil.interface_exists(wifi):
             rules.apply_sysctls(self.sysctls, cfg, wifi, eth)
+            self._manage_power_save(wifi)
 
         self.active = True
         self.scan_processes()
@@ -215,8 +221,35 @@ class Daemon:
             rules.nft_apply(rules.build_set_update(auto4, auto6, prefix="auto"))
             self.auto_key = key
 
+    def _manage_power_save(self, wifi: str) -> None:
+        """Keep Wi-Fi power saving off while active (NetworkManager may re-enable it)."""
+        now = time.monotonic()
+        if self.power_save_restore and self.power_save_restore != wifi:
+            self._restore_power_save()
+        if not self.cfg["wifi_full_speed"]:
+            self._restore_power_save()
+            self.power_save_state = netutil.wifi_power_save(wifi)
+            return
+        if now - self.last_power_check < 10:
+            return
+        self.last_power_check = now
+        state = netutil.wifi_power_save(wifi)
+        if state and netutil.set_wifi_power_save(wifi, False):
+            log.info("turned off Wi-Fi power saving on %s for full download speed", wifi)
+            self.power_save_restore = wifi
+            state = False
+        self.power_save_state = state
+
+    def _restore_power_save(self) -> None:
+        if self.power_save_restore:
+            netutil.set_wifi_power_save(self.power_save_restore, True)
+            log.info("restored Wi-Fi power saving on %s", self.power_save_restore)
+            self.power_save_restore = None
+            self.last_power_check = 0.0
+
     def teardown(self) -> None:
         cfg = self.cfg
+        self._restore_power_save()
         self.release_all()
         rules.nft_remove()
         rules.remove_ip_rule(cfg)
@@ -492,6 +525,8 @@ class Daemon:
 
     def _update_counters(self) -> None:
         now = time.monotonic()
+        self.iface_stats = {"wifi": self.meter.sample(self.wifi, now),
+                            "ethernet": self.meter.sample(self.eth, now)}
         counters = rules.nft_counters()
         dt = now - self.counter_time
         if dt > 0:
@@ -535,6 +570,8 @@ class Daemon:
                 "rx_rate": self.rates["rx"],
                 "tx_rate": self.rates["tx"],
                 "resolved": self.resolved,
+                "interfaces": self.iface_stats,
+                "wifi_power_save": self.power_save_state,
                 "exec_monitor": self.exec_monitor is not None,
                 "error": self.error,
             }

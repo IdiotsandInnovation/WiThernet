@@ -1,12 +1,12 @@
 # Maintainer: WiThernet Maintainers <withernet@users.noreply.github.com>
 pkgname=withernet
-pkgver=0.2.0
+pkgver=0.3.0
 pkgrel=1
 pkgdesc="Send big downloads over Wi-Fi so Ethernet stays free for gaming"
 arch=('any')
 url="https://github.com/IdiotsandInnovation/WiThernet"
 license=('CC-BY-SA-4.0')
-depends=('python' 'nftables' 'iproute2' 'polkit')
+depends=('python' 'nftables' 'iproute2' 'iw' 'polkit')
 optdepends=('python-gobject: settings GUI'
             'gtk4: settings GUI'
             'libadwaita: settings GUI')

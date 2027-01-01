@@ -10,6 +10,7 @@ BuildRequires:  systemd-rpm-macros
 Requires:       python3 >= 3.10
 Requires:       nftables
 Requires:       iproute
+Requires:       iw
 Requires:       polkit
 Recommends:     python3-gobject
 Recommends:     gtk4

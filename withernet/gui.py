@@ -18,7 +18,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk  # noqa: E402
 
 from . import APP_ID, __version__, config, ipc, netutil, procs  # noqa: E402
-from .cli import human_bytes  # noqa: E402
+from . import units  # noqa: E402
 
 POLL_MS = 1500
 INSTALLED_CLI = ("/usr/bin/withernet", "/usr/local/bin/withernet")
@@ -65,9 +65,11 @@ CLASS_LABEL = {"bulk": "bulk download", "realtime": "realtime / game",
 CSS = b"""
 .hero-icon { -gtk-icon-size: 48px; }
 .hero-title { font-size: 1.35em; font-weight: 800; }
-.stat-value { font-size: 1.6em; font-weight: 700; font-feature-settings: "tnum"; }
+.stat-value { font-size: 1.7em; font-weight: 800; font-feature-settings: "tnum"; }
 .stat-label { font-size: 0.85em; }
+.stat-sub { font-size: 0.9em; font-feature-settings: "tnum"; }
 .stat-card { padding: 12px 16px; }
+.stat-card .iface-title { font-weight: 700; }
 .pill { padding: 1px 8px; border-radius: 999px; font-size: 0.8em; font-weight: 700; }
 .pill.bulk { background: alpha(@accent_bg_color, 0.18); color: @accent_color; }
 .pill.realtime { background: alpha(@success_bg_color, 0.2); color: @success_color; }
@@ -234,6 +236,9 @@ class MainWindow(Adw.ApplicationWindow):
         self.last_status: dict = {}
         self.switches: dict = {}
         self.spins: dict = {}
+        self.unit = units.load_unit()
+        self.meter = netutil.InterfaceMeter()
+        self._samples: dict = {}
         self._poll_busy = False
 
         self.toasts = Adw.ToastOverlay()
@@ -290,6 +295,7 @@ class MainWindow(Adw.ApplicationWindow):
         for editor in (self.apps, self.launchers, self.dests, self.never_auto):
             page.add(editor.group)
         page.add(self._build_behavior_group())
+        page.add(self._build_display_group())
 
         view.set_content(page)
         self.toasts.set_child(view)
@@ -316,9 +322,8 @@ class MainWindow(Adw.ApplicationWindow):
         group.add(hero)
 
         stats = Gtk.Box(spacing=12, homogeneous=True, margin_bottom=12)
-        self.stat_down = self._stat_card(stats, "Download via Wi-Fi")
-        self.stat_up = self._stat_card(stats, "Upload via Wi-Fi")
-        self.stat_total = self._stat_card(stats, "Total via Wi-Fi")
+        self.wifi_card = self._iface_card(stats, "network-wireless-symbolic", "Wi-Fi")
+        self.eth_card = self._iface_card(stats, "network-wired-symbolic", "Ethernet")
         group.add(stats)
         self.hero_group = group
 
@@ -398,13 +403,26 @@ class MainWindow(Adw.ApplicationWindow):
             self.switches[key] = row
         return group
 
-    def _stat_card(self, parent: Gtk.Box, label: str) -> Gtk.Label:
-        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=["card", "stat-card"])
-        value = Gtk.Label(label="—", xalign=0, css_classes=["stat-value"])
-        card.append(value)
-        card.append(Gtk.Label(label=label, xalign=0, css_classes=["stat-label", "dim-label"]))
+    def _iface_card(self, parent: Gtk.Box, icon: str, title: str) -> dict:
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2,
+                       css_classes=["card", "stat-card"])
+        head = Gtk.Box(spacing=6)
+        head.append(Gtk.Image(icon_name=icon))
+        name = Gtk.Label(label=title, xalign=0, css_classes=["iface-title"])
+        head.append(name)
+        dev = Gtk.Label(xalign=0, hexpand=True, css_classes=["dim-label", "stat-label"])
+        head.append(dev)
+        card.append(head)
+        down = Gtk.Label(label="—", xalign=0, css_classes=["stat-value"],
+                         tooltip_text="Download speed (whole interface)")
+        card.append(down)
+        up = Gtk.Label(label="", xalign=0, css_classes=["stat-sub", "dim-label"])
+        card.append(up)
+        extra = Gtk.Label(label="", xalign=0, wrap=True,
+                          css_classes=["stat-label", "dim-label"])
+        card.append(extra)
         parent.append(card)
-        return value
+        return {"dev": dev, "down": down, "up": up, "extra": extra}
 
     def _build_routed_group(self) -> Adw.PreferencesGroup:
         group = Adw.PreferencesGroup()
@@ -445,6 +463,9 @@ class MainWindow(Adw.ApplicationWindow):
              "If Wi-Fi drops, let routed apps use Ethernet instead of pausing them"),
             ("keep_local_traffic_direct", "Keep Local Traffic Direct",
              "LAN, VPN and container addresses always use their normal route"),
+            ("wifi_full_speed", "Full-Speed Wi-Fi",
+             "Turn off Wi-Fi power saving while active; it can cut download speed "
+             "in half"),
             ("fix_arp_flux", "Same-Subnet Fix",
              "Needed when Wi-Fi and Ethernet share a router; stops replies "
              "sneaking back over Ethernet"),
@@ -454,6 +475,49 @@ class MainWindow(Adw.ApplicationWindow):
             group.add(row)
             self.switches[key] = row
         return group
+
+    def _build_display_group(self) -> Adw.PreferencesGroup:
+        group = Adw.PreferencesGroup(title="Display")
+        self.unit_row = Adw.ComboRow(
+            title="Speed Units", subtitle="Saved for your account; applies immediately",
+            model=Gtk.StringList.new([units.UNIT_LABELS[u] for u in units.UNITS]))
+        self.unit_row.set_selected(units.UNITS.index(self.unit))
+        self.unit_row.connect("notify::selected", self._on_unit)
+        group.add(self.unit_row)
+        return group
+
+    def _on_unit(self, row, _pspec) -> None:
+        idx = row.get_selected()
+        if not 0 <= idx < len(units.UNITS) or units.UNITS[idx] == self.unit:
+            return
+        self.unit = units.UNITS[idx]
+        try:
+            units.save_unit(self.unit)
+        except OSError as exc:
+            self.toast(f"Couldn't save unit: {exc}")
+        self._sync_threshold()
+        self._routed_key = None
+        self.update_status(self.last_status or None)
+
+    # threshold is stored in KiB/s; show it in the chosen unit
+    def _threshold_factor(self) -> float:
+        return {"Mbps": 1024 * 8 / 1e6, "MB/s": 1024 / 1e6, "MiB/s": 1 / 1024}[self.unit]
+
+    def _sync_threshold(self) -> None:
+        row = self.spins.get("smart_threshold_kbps")
+        if not row:
+            return
+        was = self.loading
+        self.loading = True
+        try:
+            f = self._threshold_factor()
+            lo, hi, step = (1, 8000, 1) if self.unit == "Mbps" else (0.1, 1000, 0.5)
+            row.get_adjustment().configure(self.cfg["smart_threshold_kbps"] * f, lo, hi,
+                                           step, step * 10, 0)
+            row.set_digits(0 if self.unit == "Mbps" else 1)
+            row.set_subtitle(f"{self.unit} over Ethernet that counts as a big download")
+        finally:
+            self.loading = was
 
     # ---------------------------------------------------------- config
 
@@ -487,7 +551,9 @@ class MainWindow(Adw.ApplicationWindow):
                 row.set_active(self.cfg[key])
             self.enable_row.set_active(self.saved_cfg["enabled"])
             for key, row in self.spins.items():
-                row.set_value(self.cfg[key] / (1024 if key == "smart_threshold_kbps" else 1))
+                if key != "smart_threshold_kbps":
+                    row.set_value(self.cfg[key])
+            self._sync_threshold()
             for editor in (self.apps, self.launchers, self.dests, self.never_auto):
                 editor.refresh()
         finally:
@@ -520,7 +586,10 @@ class MainWindow(Adw.ApplicationWindow):
         if self.loading:
             return
         val = row.get_value()
-        self.cfg[key] = int(round(val * 1024)) if key == "smart_threshold_kbps" else int(val)
+        if key == "smart_threshold_kbps":
+            self.cfg[key] = max(64, int(round(val / self._threshold_factor())))
+        else:
+            self.cfg[key] = int(val)
         self.changed()
 
     def _on_switch(self, row, _pspec, key) -> None:
@@ -716,10 +785,9 @@ class MainWindow(Adw.ApplicationWindow):
         self.hero_sub.set_visible(bool(sub))
         self.enable_row.set_sensitive(True)
 
+        self.last_status = st or {}
+        self._update_cards(st)
         if st:
-            self.stat_down.set_label(f"{human_bytes(st['rx_rate'])}/s")
-            self.stat_up.set_label(f"{human_bytes(st['tx_rate'])}/s")
-            self.stat_total.set_label(human_bytes(st["rx_bytes"] + st["tx_bytes"]))
             parts = [st.get("wifi_interface") or "no Wi-Fi adapter"]
             if st.get("wifi_gateway"):
                 parts.append(f"via {st['wifi_gateway']}")
@@ -735,8 +803,6 @@ class MainWindow(Adw.ApplicationWindow):
                 self.saved_cfg["enabled"] = st["enabled"]
                 self.loading = False
         else:
-            for lbl in (self.stat_down, self.stat_up, self.stat_total):
-                lbl.set_label("—")
             self.link_row.set_subtitle("—")
         self._update_routed(st.get("routed", []) if st else [])
         self._update_connections(st.get("connections", []) if st else [],
@@ -748,6 +814,42 @@ class MainWindow(Adw.ApplicationWindow):
                 f"Playing: {', '.join(names)} — kept on Ethernet")
         else:
             self.game_row.set_subtitle("No game or voice chat detected")
+
+    def _update_cards(self, st: dict | None) -> None:
+        """Live whole-interface rates, read straight from the kernel counters."""
+        wifi = (st or {}).get("wifi_interface")
+        eth = (st or {}).get("ethernet_interface")
+        if not wifi or not eth:
+            auto_wifi, auto_eth = netutil.resolve_interfaces(self.cfg)
+            wifi, eth = wifi or auto_wifi, eth or auto_eth
+        now = GLib.get_monotonic_time() / 1e6
+        rate = lambda v: units.format_rate(v, self.unit)  # noqa: E731
+        for card, dev in ((self.wifi_card, wifi), (self.eth_card, eth)):
+            card["dev"].set_label(dev or "not found")
+            last = self._samples.get(dev)
+            if last and now - last[0] < 0.5:
+                sample = last[1]  # redraw (e.g. unit change): don't resample a tiny interval
+            else:
+                sample = self.meter.sample(dev, now)
+                self._samples[dev] = (now, sample)
+            if not dev or not netutil.interface_exists(dev):
+                card["down"].set_label("—")
+                card["up"].set_label("")
+                continue
+            card["down"].set_label(f"↓ {rate(sample['rx_rate'])}")
+            card["up"].set_label(f"↑ {rate(sample['tx_rate'])}")
+        if st:
+            extra = f"WiThernet routed {units.format_size(st['rx_bytes'] + st['tx_bytes'], self.unit)}"
+            if st.get("wifi_power_save"):
+                extra += " · power saving on (slower)"
+            self.wifi_card["extra"].set_label(extra)
+            games = st.get("games") or []
+            self.eth_card["extra"].set_label(
+                "Protecting: " + ", ".join(sorted({g["name"] for g in games}))
+                if games else "Free for gaming")
+        else:
+            self.wifi_card["extra"].set_label("")
+            self.eth_card["extra"].set_label("")
 
     def _update_connections(self, conns: list[dict], total: int) -> None:
         shown = [c for c in conns if c["rx_rate"] + c["tx_rate"] > 512
@@ -764,7 +866,8 @@ class MainWindow(Adw.ApplicationWindow):
             peer = c["peer"] if ":" not in c["peer"] else f"[{c['peer']}]"
             row = Adw.ActionRow(
                 title=GLib.markup_escape_text(f"{c['name'] or '?'}  →  {peer}:{c['pport']}"),
-                subtitle=(f"↓ {human_bytes(c['rx_rate'])}/s  ↑ {human_bytes(c['tx_rate'])}/s"
+                subtitle=(f"↓ {units.format_rate(c['rx_rate'], self.unit)}  "
+                          f"↑ {units.format_rate(c['tx_rate'], self.unit)}"
                           f"  ·  {c['proto'].upper()} via {path}"))
             row.add_prefix(Gtk.Image(icon_name=icon))
             pill = Gtk.Label(label=CLASS_LABEL.get(c["cls"], c["cls"]),

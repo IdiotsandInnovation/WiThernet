@@ -3,7 +3,7 @@ Version: @VERSION@-1
 Architecture: all
 Maintainer: WiThernet Maintainers <withernet@users.noreply.github.com>
 Installed-Size: @SIZE@
-Depends: python3 (>= 3.10), nftables, iproute2, pkexec | policykit-1
+Depends: python3 (>= 3.10), nftables, iproute2, iw, pkexec | policykit-1
 Recommends: python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1
 Section: net
 Priority: optional

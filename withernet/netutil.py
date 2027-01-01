@@ -116,3 +116,57 @@ def sysctl_get(key: str) -> str | None:
 def sysctl_set(key: str, value: str) -> None:
     with open(sysctl_path(key), "w") as fh:
         fh.write(str(value))
+
+
+class InterfaceMeter:
+    """Whole-interface throughput from the kernel's per-NIC byte counters."""
+
+    def __init__(self) -> None:
+        self.prev: dict[str, tuple[float, int, int]] = {}
+
+    @staticmethod
+    def _read(dev: str, name: str) -> int | None:
+        try:
+            with open(os.path.join(SYS_NET, dev, "statistics", name)) as fh:
+                return int(fh.read())
+        except (OSError, ValueError):
+            return None
+
+    def sample(self, dev: str | None, now: float) -> dict:
+        """{'rx_rate', 'tx_rate', 'rx_bytes', 'tx_bytes'} for `dev` (zeros if unknown)."""
+        out = {"rx_rate": 0.0, "tx_rate": 0.0, "rx_bytes": 0, "tx_bytes": 0}
+        if not dev:
+            return out
+        rx, tx = self._read(dev, "rx_bytes"), self._read(dev, "tx_bytes")
+        if rx is None or tx is None:
+            self.prev.pop(dev, None)
+            return out
+        out["rx_bytes"], out["tx_bytes"] = rx, tx
+        prev = self.prev.get(dev)
+        if prev and now > prev[0]:
+            dt = now - prev[0]
+            out["rx_rate"] = max(0.0, (rx - prev[1]) / dt)
+            out["tx_rate"] = max(0.0, (tx - prev[2]) / dt)
+        self.prev[dev] = (now, rx, tx)
+        return out
+
+
+def wifi_power_save(dev: str) -> bool | None:
+    """True/False for the adapter's power-save state, None if unknown (no `iw`)."""
+    try:
+        out = run(["iw", "dev", dev, "get", "power_save"], check=False)
+    except FileNotFoundError:
+        return None
+    if "on" in out.split(":")[-1]:
+        return True
+    if "off" in out.split(":")[-1]:
+        return False
+    return None
+
+
+def set_wifi_power_save(dev: str, enabled: bool) -> bool:
+    try:
+        run(["iw", "dev", dev, "set", "power_save", "on" if enabled else "off"])
+        return True
+    except (CommandError, FileNotFoundError):
+        return False

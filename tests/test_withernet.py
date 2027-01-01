@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from withernet import config, procs, rules, smart  # noqa: E402
+from withernet import config, netutil, procs, rules, smart, units  # noqa: E402
 
 
 class ConfigTests(unittest.TestCase):
@@ -150,6 +150,81 @@ class SmartTests(unittest.TestCase):
         with self.assertRaises(config.ConfigError):
             config.validate({"smart_threshold_kbps": 1})
         self.assertTrue(config.validate({})["smart_enabled"])
+
+
+class UnitTests(unittest.TestCase):
+    def test_rates(self):
+        r = 17_125_000  # bytes/s
+        self.assertEqual(units.format_rate(r, "Mbps"), "137 Mbps")
+        self.assertEqual(units.format_rate(r, "MB/s"), "17.1 MB/s")
+        self.assertEqual(units.format_rate(r, "MiB/s"), "16.3 MiB/s")
+        self.assertEqual(units.format_rate(1000, "Mbps"), "8.00 kbps")
+        self.assertEqual(units.format_rate(200e6, "Mbps"), "1.60 Gbps")
+        self.assertEqual(units.format_rate(0, "MB/s"), "0 kB/s")
+
+    def test_sizes(self):
+        self.assertEqual(units.format_size(24.6e9, "Mbps"), "24.6 GB")
+        self.assertEqual(units.format_size(24.6e9, "MiB/s"), "22.9 GiB")
+        self.assertEqual(units.format_size(512, "MB/s"), "512 B")
+
+    def test_preference_roundtrip(self):
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            old = os.environ.get("XDG_CONFIG_HOME")
+            os.environ["XDG_CONFIG_HOME"] = d
+            try:
+                self.assertEqual(units.load_unit(), "Mbps")
+                units.save_unit("MiB/s")
+                self.assertEqual(units.load_unit(), "MiB/s")
+                with self.assertRaises(ValueError):
+                    units.save_unit("furlongs")
+            finally:
+                if old is None:
+                    os.environ.pop("XDG_CONFIG_HOME")
+                else:
+                    os.environ["XDG_CONFIG_HOME"] = old
+
+    def test_interface_meter(self):
+        m = netutil.InterfaceMeter()
+        self.assertEqual(m.sample("lo", 0.0)["rx_rate"], 0.0)  # first sample has no rate
+        s = m.sample("lo", 1.0)
+        self.assertGreaterEqual(s["rx_rate"], 0.0)
+        self.assertEqual(m.sample("nonexistent0", 2.0)["rx_bytes"], 0)
+
+
+class PowerSaveTests(unittest.TestCase):
+    def test_turns_off_reasserts_and_restores(self):
+        from unittest import mock
+
+        from withernet import daemon as dmod
+        state = {"ps": True}
+        calls = []
+
+        def fake_get(dev):
+            return state["ps"]
+
+        def fake_set(dev, enabled):
+            calls.append((dev, enabled))
+            state["ps"] = enabled
+            return True
+        with mock.patch.object(dmod.netutil, "wifi_power_save", fake_get), \
+                mock.patch.object(dmod.netutil, "set_wifi_power_save", fake_set):
+            d = dmod.Daemon.__new__(dmod.Daemon)
+            d.cfg = config.validate({})
+            d.power_save_restore, d.power_save_state, d.last_power_check = None, None, 0.0
+            d._manage_power_save("wlan0")
+            self.assertEqual(calls, [("wlan0", False)])
+            state["ps"] = True           # NetworkManager turned it back on
+            d.last_power_check = 0.0     # next periodic check
+            d._manage_power_save("wlan0")
+            self.assertEqual(calls[-1], ("wlan0", False))
+            d._restore_power_save()      # daemon stops
+            self.assertEqual(calls[-1], ("wlan0", True))
+            calls.clear()
+            d.cfg = config.validate({"wifi_full_speed": False})
+            d._manage_power_save("wlan0")
+            self.assertEqual(calls, [])  # left alone when the user turned the option off
 
 
 if __name__ == "__main__":

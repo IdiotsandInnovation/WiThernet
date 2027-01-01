@@ -15,8 +15,12 @@ go over Wi-Fi, and games keep Ethernet to themselves.
   they start on the normal route.
 * **Learned download servers.** Once a server is known to serve bulk downloads, new
   connections to it from any app use Wi-Fi.
-* **Live view.** Every connection, classified as bulk, realtime or interactive, with the
-  interface it uses.
+* **Full-speed Wi-Fi.** Wi-Fi power saving (on by default in most distros) can halve
+  download speed, especially on Intel cards. WiThernet switches it off while active and
+  restores it when stopped.
+* **Live view.** Download and upload speed of both Wi-Fi and Ethernet, plus every
+  connection classified as bulk, realtime or interactive. Speeds can be shown in Mbps,
+  MB/s or MiB/s.
 
 ## Install
 
@@ -24,16 +28,16 @@ Pick the package for your distro from `packages/` (or build them, see below):
 
 | Distro | Command |
 |---|---|
-| Debian / Ubuntu / Mint / Pop!_OS | `sudo apt install ./withernet_0.2.0-1_all.deb` |
-| Fedora / RHEL / openSUSE | `sudo dnf install ./withernet-0.2.0-1.noarch.rpm` |
-| Arch / Manjaro / EndeavourOS | `sudo pacman -U withernet-0.2.0-1-any.pkg.tar.zst`, then `sudo systemctl enable --now withernet` |
-| Anything else | `chmod +x WiThernet-0.2.0-x86_64.AppImage && ./WiThernet-0.2.0-x86_64.AppImage`. Click **Install Service** in the window. |
+| Debian / Ubuntu / Mint / Pop!_OS | `sudo apt install ./withernet_0.3.0-1_all.deb` |
+| Fedora / RHEL / openSUSE | `sudo dnf install ./withernet-0.3.0-1.noarch.rpm` |
+| Arch / Manjaro / EndeavourOS | `sudo pacman -U withernet-0.3.0-1-any.pkg.tar.zst`, then `sudo systemctl enable --now withernet` |
+| Anything else | `chmod +x WiThernet-0.3.0-x86_64.AppImage && ./WiThernet-0.3.0-x86_64.AppImage`. Click **Install Service** in the window. |
 | From source | `sudo ./install.sh` (installs under `/usr/local`) |
 
 The .deb and .rpm start the background service right away. Open **WiThernet** from your
 app menu.
 
-Requirements: Linux with cgroup v2 (every current distro), `nftables`, `iproute2`,
+Requirements: Linux with cgroup v2 (every current distro), `nftables`, `iproute2`, `iw`,
 Python ≥ 3.10, polkit. The settings window needs GTK 4 + libadwaita ≥ 1.5 for Python
 (`python3-gi gir1.2-adw-1` / `python3-gobject libadwaita` / `python-gobject libadwaita`).
 The packages pull these in. The AppImage uses the system's Python and GTK.
@@ -47,21 +51,24 @@ source/AppImage installs.
 
 ## The settings window
 
-* **Status**: whether downloads are on Wi-Fi, live Wi-Fi throughput, detected games, and
-  the processes routed right now (and why: configured, detected download, child of a routed app).
+* **Status**: live download/upload speed of Wi-Fi and Ethernet side by side, whether
+  downloads are on Wi-Fi, detected games, and the processes routed right now (and why: configured, detected download, child of a routed app).
 * **Live connections**: the busiest connections with their path and classification.
 * **Smart routing**: speed threshold, how long a download must last, idle time before an
   app returns to Ethernet, and whether to move active downloads, learn servers, or route
   only while gaming.
 * **Lists**: apps routed by name, launchers kept on Ethernet, destinations always on
   Wi-Fi, and apps smart routing must never touch.
-* **Interfaces & behavior**: adapters, Ethernet fallback when Wi-Fi drops, LAN bypass,
-  same-subnet fix.
+* **Interfaces & behavior**: adapters, full-speed Wi-Fi, Ethernet fallback when Wi-Fi
+  drops, LAN bypass, same-subnet fix.
+* **Display**: speed units, Mbps (what ISPs and speed tests use), MB/s (what Steam
+  shows) or MiB/s. Saved per user and applied instantly.
 
 ## Command line
 
 ```sh
-withernet status -c                # state, detected games, auto-routed apps, live connections
+withernet status -c                # Wi-Fi/Ethernet speeds, games, auto-routed apps, connections
+withernet status -u MB/s           # one-off unit; `withernet unit MiB/s` saves your choice
 withernet run -- wget https://…    # run one command over Wi-Fi
 withernet add-app lutris           # always route an app by name
 withernet add-launcher mygame      # keep something (and its children) on Ethernet

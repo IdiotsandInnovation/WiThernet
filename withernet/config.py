@@ -89,6 +89,10 @@ DEFAULTS: dict = {
     # the Ethernet port, which silently sends Wi-Fi downloads back over Ethernet.
     # This sets arp_ignore=1 / arp_announce=2 to prevent it.
     "fix_arp_flux": True,
+    # Turn off the Wi-Fi adapter's power saving while WiThernet is active. Power
+    # saving (on by default in NetworkManager) caps download speed badly,
+    # especially on Intel cards. The previous setting is restored on stop.
+    "wifi_full_speed": True,
     # Non-root UIDs allowed to change settings through the daemon socket.
     "allowed_users": [],
     # Low-level knobs. The mark deliberately avoids Tailscale's 0xff0000 mask.
@@ -144,7 +148,7 @@ def validate(raw: dict) -> dict:
     cfg.update(raw)
 
     for key in ("enabled", "fallback_to_ethernet", "keep_local_traffic_direct", "fix_arp_flux",
-                "smart_enabled", "smart_learn_destinations", "smart_reset_connections",
+                "wifi_full_speed", "smart_enabled", "smart_learn_destinations", "smart_reset_connections",
                 "smart_only_while_gaming"):
         if not isinstance(cfg[key], bool):
             raise ConfigError(f"{key} must be true or false")
