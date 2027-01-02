@@ -1,46 +1,44 @@
 # WiThernet
 
-**Send big downloads over Wi-Fi so your Ethernet stays free for gaming.**
+Send big downloads over Wi-Fi so your Ethernet stays free for gaming or 8K 'homework'.
 
-When Steam pulls a 100 GB update or a torrent fills your connection, your game's ping
-suffers. If your PC has both Ethernet and Wi-Fi, WiThernet splits the traffic: downloads
-go over Wi-Fi, and games keep Ethernet to themselves.
-
-* **Smart routing.** It watches every live connection. When an app downloads heavily over
-  Ethernet for a while, it moves that app to Wi-Fi, even if you never configured it. Games
-  and voice chat are recognized by their realtime UDP traffic and never moved.
-* **App rules.** Steam, qBittorrent, Transmission and others are routed from the start.
+Basically I made this cuz Steam uses up all my bandwidth and my multiplayer games become super laggy.
+## Features:
+- Smart routing: It watches every live connection. When an app downloads heavily over ethernet for a while (configurable), it moves that app to Wi-Fi, even if you never configured it. Games and VC should detect automatically and stay on ethernet, but if it doesn't, open an issue.
+- App rules: Steam, qBittorrent, Transmission and others are routed to Wi-Fi by default.
   Games that Steam/Heroic/Lutris launch stay on Ethernet: WiThernet recognizes the game
   launchers (`reaper`, pressure-vessel, Proton/Wine, gamescope, …) and keeps everything
   they start on the normal route.
-* **Learned download servers.** Once a server is known to serve bulk downloads, new
-  connections to it from any app use Wi-Fi.
-* **Full-speed Wi-Fi.** Wi-Fi power saving (on by default in most distros) can halve
+- Intelligentness ig?: Once a server is known to serve bulk downloads, new connections to it from any app use Wi-Fi.
+- Full-speed Wi-Fi: Wi-Fi power saving (on by default in most distros) can halve
   download speed, especially on Intel cards. WiThernet switches it off while active and
   restores it when stopped.
-* **Live view.** Download and upload speed of both Wi-Fi and Ethernet, plus every
-  connection classified as bulk, realtime or interactive. Speeds can be shown in Mbps,
-  MB/s or MiB/s.
+- Speed tracker: You can see the network throughput on the two interfaces. You distro prob already has one in its task manager but why not.
 
 ## Install
-
+#### There is no plan for future Windows or Mac support.
 Pick the package for your distro from `packages/` (or build them, see below):
 
-| Distro | Command |
-|---|---|
+
 | Debian / Ubuntu / Mint / Pop!_OS | `sudo apt install ./withernet_0.3.0-1_all.deb` |
 | Fedora / RHEL / openSUSE | `sudo dnf install ./withernet-0.3.0-1.noarch.rpm` |
 | Arch / Manjaro / EndeavourOS | `sudo pacman -U withernet-0.3.0-1-any.pkg.tar.zst`, then `sudo systemctl enable --now withernet` |
 | Anything else | `chmod +x WiThernet-0.3.0-x86_64.AppImage && ./WiThernet-0.3.0-x86_64.AppImage`. Click **Install Service** in the window. |
 | From source | `sudo ./install.sh` (installs under `/usr/local`) |
 
-The .deb and .rpm start the background service right away. Open **WiThernet** from your
+The .deb and .rpm start the background service right away. Open WiThernet from your
 app menu.
 
-Requirements: Linux with cgroup v2 (every current distro), `nftables`, `iproute2`, `iw`,
-Python ≥ 3.10, polkit. The settings window needs GTK 4 + libadwaita ≥ 1.5 for Python
+### Requirements: 
+- Linux with cgroup v2 (basically every current distro)
+- The following packages:
+  - nftables
+  - iproute2
+  - iw
+- Python ≥ 3.10, polkit. The settings window needs GTK 4 + libadwaita ≥ 1.5 for Python
 (`python3-gi gir1.2-adw-1` / `python3-gobject libadwaita` / `python-gobject libadwaita`).
 The packages pull these in. The AppImage uses the system's Python and GTK.
+
 
 To uninstall, use your package manager, or `sudo ./uninstall.sh [--purge]` for
 source/AppImage installs.
