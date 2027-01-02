@@ -51,7 +51,8 @@ def collapse(nets):
     return list(ipaddress.collapse_addresses(nets)) if nets else []
 
 
-def build_ruleset(cfg: dict, wifi: str, dst4=(), dst6=(), auto4=(), auto6=()) -> str:
+def build_ruleset(cfg: dict, wifi: str, dst4=(), dst6=(), auto4=(), auto6=(),
+                  reject_v6: bool = False) -> str:
     """Return a complete, atomic nft script that (re)creates our table."""
     mark = f"0x{cfg['fwmark']:x}"
     bypass4 = BYPASS4 + (LOCAL4 if cfg["keep_local_traffic_direct"] else [])
@@ -91,7 +92,9 @@ def build_ruleset(cfg: dict, wifi: str, dst4=(), dst6=(), auto4=(), auto6=()) ->
         f"\t\tsocket cgroupv2 level 1 {_q(CGROUP_NAME)} goto to_wifi\n"
         "\t}\n"
         "\tchain to_wifi {\n"
-        f"\t\tmeta mark set {mark} ct mark set {mark} counter name \"tx\"\n"
+        + ("\t\tmeta nfproto ipv6 meta l4proto tcp reject with tcp reset\n"
+           "\t\tmeta nfproto ipv6 reject with icmpv6 type admin-prohibited\n" if reject_v6 else "")
+        + f"\t\tmeta mark set {mark} ct mark set {mark} counter name \"tx\"\n"
         "\t}\n"
         "\tchain input {\n"
         "\t\ttype filter hook input priority mangle; policy accept;\n"

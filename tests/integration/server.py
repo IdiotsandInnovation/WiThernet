@@ -46,5 +46,11 @@ def udp_game_server():
         sock.sendto(data, addr)
 
 
+class Server6(ThreadingHTTPServer):
+    address_family = socket.AF_INET6
+
+
 threading.Thread(target=udp_game_server, daemon=True).start()
+threading.Thread(target=Server6(("2606:4700:4700::1111", 80), H).serve_forever,
+                 daemon=True).start()
 ThreadingHTTPServer(("1.1.1.1", 80), H).serve_forever()

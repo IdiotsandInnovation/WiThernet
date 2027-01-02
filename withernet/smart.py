@@ -237,7 +237,7 @@ class SmartEngine:
         return sorted(self.learned)
 
     def step(self, daemon, cfg: dict, wifi_addrs: set[str], eth_addrs: set[str],
-             wifi_ok: bool) -> None:
+             wifi_ok: bool, wifi_v6: bool = True) -> None:
         now = time.monotonic()
         self.flows = self.monitor.sample(wifi_addrs, eth_addrs)
         procs_info = per_process(self.flows)
@@ -273,6 +273,8 @@ class SmartEngine:
             if cfg["smart_enabled"] and cfg["smart_learn_destinations"] and allow_new and (
                     pid in self.auto or daemon.is_routed(pid)):
                 for peer in info.bulk_peers - game_peers:
+                    if ":" in peer and not wifi_v6:
+                        continue  # Wi-Fi can't carry IPv6; don't pin this host to it
                     self.learned[peer] = now + cfg["smart_cooldown_seconds"]
 
         # Keep auto-routed processes while active; release after the cooldown.

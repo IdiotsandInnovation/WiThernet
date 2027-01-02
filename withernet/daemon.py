@@ -172,11 +172,20 @@ class Daemon:
         created = self.cgroup.ensure()
         cg_ino = os.stat(self.cgroup.path).st_ino
 
-        ruleset_key = (wifi, cfg["fwmark"], cfg["keep_local_traffic_direct"], cg_ino)
+        gw4 = netutil.gateway_for(wifi, 4)
+        # An IPv6 route is only usable if Wi-Fi also has a global IPv6 address to
+        # masquerade to. Router advertisements often give a gateway without one.
+        gw6 = netutil.gateway_for(wifi, 6) if netutil.addresses(wifi, 6) else None
+        # Wi-Fi up on IPv4 only: actively reject routed IPv6 so apps fail over to
+        # IPv4 (over Wi-Fi) immediately instead of hanging until a timeout.
+        reject_v6 = bool(gw4) and not gw6
+
+        ruleset_key = (wifi, cfg["fwmark"], cfg["keep_local_traffic_direct"], cg_ino, reject_v6)
         dst4, dst6 = self._destination_sets()
         auto4, auto6 = rules.split_networks(self.smart.learned_networks())
         if created or ruleset_key != self.ruleset_key or not rules.table_present():
-            rules.nft_apply(rules.build_ruleset(cfg, wifi, dst4, dst6, auto4, auto6))
+            rules.nft_apply(rules.build_ruleset(cfg, wifi, dst4, dst6, auto4, auto6,
+                                                reject_v6=reject_v6))
             self.ruleset_key = ruleset_key
             self.dest_key = (tuple(map(str, dst4)), tuple(map(str, dst6)))
             self.auto_key = (tuple(map(str, auto4)), tuple(map(str, auto6)))
@@ -188,8 +197,6 @@ class Daemon:
 
         rules.ensure_ip_rule(cfg)
 
-        gw4 = netutil.gateway_for(wifi, 4)
-        gw6 = netutil.gateway_for(wifi, 6)
         route_key = (wifi, gw4, gw6, cfg["route_table"], cfg["fallback_to_ethernet"])
         if route_key != self.route_key:
             self.route_state = rules.set_route_table(cfg, wifi, gw4, gw6)
@@ -214,7 +221,7 @@ class Daemon:
                 return set()
             return {a.split("/")[0] for fam in (4, 6) for a in netutil.addresses(dev, fam)}
         self.smart.step(self, self.cfg, addrs(wifi), addrs(eth),
-                        wifi_ok=self.route_state == "wifi")
+                        wifi_ok=self.route_state == "wifi", wifi_v6=bool(self.gw6))
         auto4, auto6 = rules.split_networks(self.smart.learned_networks())
         key = (tuple(map(str, auto4)), tuple(map(str, auto6)))
         if key != self.auto_key:

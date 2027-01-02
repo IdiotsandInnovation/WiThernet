@@ -16,7 +16,7 @@ pass() { echo "PASS  $1"; }
 fail() { echo "FAIL  $1"; FAIL=1; }
 via() {  # which uplink did the last request with this path come from?
     ip=$(grep " $1\$" $LOG | tail -n1 | cut -d' ' -f1)
-    case "$ip" in 10.1.0.2) echo ethernet;; 10.2.0.2) echo wifi;; *) echo "none($ip)";; esac
+    case "$ip" in 10.1.0.2|2a00:1::2) echo ethernet;; 10.2.0.2) echo wifi;; *) echo "none($ip)";; esac
 }
 check() { # name path expected
     got=$(via "$2"); [ "$got" = "$3" ] && pass "$1 -> $got" || fail "$1: expected $3, got $got"
@@ -30,6 +30,15 @@ ip addr add 10.2.0.2/24 dev wlan-sim && ip link set wlan-sim up
 ip -n router addr add 10.1.0.1/24 dev r-eth && ip -n router link set r-eth up
 ip -n router addr add 10.2.0.1/24 dev r-wlan && ip -n router link set r-wlan up
 ip -n router addr add 1.1.1.1/32 dev lo && ip -n router link set lo up
+# IPv6: Ethernet has a global address; Wi-Fi only gets a router advertisement-style
+# link-local gateway and NO global address (the setup that broke IPv6 downloads).
+for ns in "" "ip netns exec router"; do $ns sysctl -qw net.ipv6.conf.all.disable_ipv6=0 net.ipv6.conf.default.disable_ipv6=0; done
+ip addr add 2a00:1::2/64 dev eth-sim nodad
+ip -n router addr add 2a00:1::1/64 dev r-eth nodad
+ip -n router addr add fe80::1/64 dev r-wlan nodad
+ip -n router addr add 2606:4700:4700::1111/128 dev lo
+ip -6 route add default via 2a00:1::1 dev eth-sim metric 100
+ip -6 route add default via fe80::1 dev wlan-sim metric 600
 ip route del default 2>/dev/null
 ip route add default via 10.1.0.1 dev eth-sim metric 100
 ip route add default via 10.2.0.1 dev wlan-sim metric 600
@@ -61,6 +70,15 @@ $W run curl -s http://1.1.1.1/run >/dev/null;            check "withernet run cu
 check "game store's own download" /store-download wifi
 check "game launched by the store via reaper" /game ethernet
 $W status | sed 's/^/      /'
+
+echo "== IPv6 when Wi-Fi has no IPv6 address"
+r=$(/src/tests/integration/probe6)
+case "$r" in connected*) pass "unrouted app reaches IPv6 over ethernet ($r)";; *) fail "plain IPv6: $r";; esac
+r=$($W run /src/tests/integration/probe6)
+case "$r" in
+  failed\ 0.*) pass "routed app's IPv6 refused instantly, so it falls back to IPv4 over wi-fi ($r)";;
+  *) fail "routed app's IPv6 should fail fast, got: $r";;
+esac
 
 echo "== smart routing: a game downloading assets stays on ethernet"
 /src/tests/integration/gameclient 9 &

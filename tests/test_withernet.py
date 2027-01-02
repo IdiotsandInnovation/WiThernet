@@ -52,6 +52,15 @@ class RulesetTests(unittest.TestCase):
         # Destinations are matched before the LAN bypass so explicit entries win.
         self.assertLess(text.index("@dst4"), text.index("@bypass4"))
 
+    def test_reject_v6_when_wifi_has_no_ipv6(self):
+        cfg = config.validate({})
+        self.assertNotIn("reject", rules.build_ruleset(cfg, "wlan0"))
+        text = rules.build_ruleset(cfg, "wlan0", reject_v6=True)
+        chain = text[text.index("chain to_wifi"):]
+        # Rejects come before marking, so IPv6 never reaches the Wi-Fi route.
+        self.assertLess(chain.index("reject with tcp reset"), chain.index("meta mark set"))
+        self.assertIn("reject with icmpv6 type admin-prohibited", chain)
+
     def test_local_bypass_optional(self):
         cfg = config.validate({"keep_local_traffic_direct": False})
         text = rules.build_ruleset(cfg, "wlan0")
